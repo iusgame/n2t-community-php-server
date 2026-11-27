@@ -483,6 +483,21 @@ function pruneExpiredRooms(): void
             }
         }
 
+        // 清理上次异常退出残留的临时文件；锁文件可能被并发请求持有，不在这里删除。
+        if (is_array($entries)) {
+            foreach ($entries as $entry) {
+                if (preg_match('/^\.tmp_[A-Za-z0-9]+$/D', $entry) !== 1) {
+                    continue;
+                }
+                $path = dataDir() . '/' . $entry;
+                clearstatcache(true, $path);
+                $mtime = @filemtime($path);
+                if ($mtime === false || $now - $mtime > 600) {
+                    @unlink($path);
+                }
+            }
+        }
+
         // 举报记录惰性清理：只保留 24 小时内的举报；不足 5 条时解除房间隐藏。
         foreach (listReportFiles() as $id => $path) {
             $roomFile = roomPath($id);
@@ -950,75 +965,83 @@ function methodNotAllowed(array $allow): void
     throw new ApiError(405, '请求方法不被允许');
 }
 
-try {
-    sendSecurityHeaders();
-    $CONFIG = loadConfig();
-    $APP_KEY = (string)$CONFIG['_key'];
-    $isHttps = detectHttps($CONFIG);
-    if ($isHttps) {
-        header('Strict-Transport-Security: max-age=31536000; includeSubDomains');
-    }
-    if (!$isHttps && !$CONFIG['allow_http']) {
-        throw new ApiError(403, '请通过 HTTPS 访问本服务');
-    }
-
-    // 每个请求都惰性清理过期房间（mtime + TTL）、限流计数与 24 小时前的举报。
-    pruneExpiredRooms();
-
-    $method = strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET'));
-    $segments = requestSegments();
-    $body = readJsonBody();
-
-    if ($segments === ['health']) {
-        if ($method !== 'GET') {
-            methodNotAllowed(['GET']);
+function runHTTP(): void
+{
+    global $CONFIG, $APP_KEY;
+    try {
+        sendSecurityHeaders();
+        $CONFIG = loadConfig();
+        $APP_KEY = (string)$CONFIG['_key'];
+        $isHttps = detectHttps($CONFIG);
+        if ($isHttps) {
+            header('Strict-Transport-Security: max-age=31536000; includeSubDomains');
         }
-        sendJson(200, handleHealth());
-    }
-
-    if ($segments === ['rooms']) {
-        if ($method === 'GET') {
-            sendJson(200, handleList());
+        if (!$isHttps && !$CONFIG['allow_http']) {
+            throw new ApiError(403, '请通过 HTTPS 访问本服务');
         }
-        if ($method === 'POST') {
-            sendJson(200, handlePublish($body));
-        }
-        methodNotAllowed(['GET', 'POST']);
-    }
 
-    if (count($segments) === 2 && $segments[0] === 'rooms' && validRoomId($segments[1])) {
-        if ($method === 'DELETE') {
-            sendJson(200, handleDelete($segments[1], $body));
-        }
-        methodNotAllowed(['DELETE']);
-    }
+        // 每个请求都惰性清理过期房间（mtime + TTL）、限流计数与 24 小时前的举报。
+        pruneExpiredRooms();
 
-    if (count($segments) === 3 && $segments[0] === 'rooms' && validRoomId($segments[1])) {
-        $id = $segments[1];
-        if ($segments[2] === 'heartbeat') {
-            if ($method !== 'POST') {
-                methodNotAllowed(['POST']);
+        $method = strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET'));
+        $segments = requestSegments();
+        $body = readJsonBody();
+
+        if ($segments === ['health']) {
+            if ($method !== 'GET') {
+                methodNotAllowed(['GET']);
             }
-            sendJson(200, handleHeartbeat($id, $body));
+            sendJson(200, handleHealth());
         }
-        if ($segments[2] === 'claim') {
-            if ($method !== 'POST') {
-                methodNotAllowed(['POST']);
-            }
-            sendJson(200, handleClaim($id, $body));
-        }
-        if ($segments[2] === 'report') {
-            if ($method !== 'POST') {
-                methodNotAllowed(['POST']);
-            }
-            sendJson(200, handleReport($id, $body));
-        }
-    }
 
-    throw new ApiError(404, '接口不存在');
-} catch (ApiError $e) {
-    sendJson($e->status, ['error' => $e->getMessage()]);
-} catch (Throwable $e) {
-    // 不记录请求体，也不暴露内部路径或异常详情。
-    sendJson(500, ['error' => '服务器内部错误']);
+        if ($segments === ['rooms']) {
+            if ($method === 'GET') {
+                sendJson(200, handleList());
+            }
+            if ($method === 'POST') {
+                sendJson(200, handlePublish($body));
+            }
+            methodNotAllowed(['GET', 'POST']);
+        }
+
+        if (count($segments) === 2 && $segments[0] === 'rooms' && validRoomId($segments[1])) {
+            if ($method === 'DELETE') {
+                sendJson(200, handleDelete($segments[1], $body));
+            }
+            methodNotAllowed(['DELETE']);
+        }
+
+        if (count($segments) === 3 && $segments[0] === 'rooms' && validRoomId($segments[1])) {
+            $id = $segments[1];
+            if ($segments[2] === 'heartbeat') {
+                if ($method !== 'POST') {
+                    methodNotAllowed(['POST']);
+                }
+                sendJson(200, handleHeartbeat($id, $body));
+            }
+            if ($segments[2] === 'claim') {
+                if ($method !== 'POST') {
+                    methodNotAllowed(['POST']);
+                }
+                sendJson(200, handleClaim($id, $body));
+            }
+            if ($segments[2] === 'report') {
+                if ($method !== 'POST') {
+                    methodNotAllowed(['POST']);
+                }
+                sendJson(200, handleReport($id, $body));
+            }
+        }
+
+        throw new ApiError(404, '接口不存在');
+    } catch (ApiError $e) {
+        sendJson($e->status, ['error' => $e->getMessage()]);
+    } catch (Throwable $e) {
+        // 不记录请求体，也不暴露内部路径或异常详情。
+        sendJson(500, ['error' => '服务器内部错误']);
+    }
+}
+
+if (!defined('UGC_NO_HTTP')) {
+    runHTTP();
 }

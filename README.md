@@ -2,7 +2,7 @@
 
 一个**单文件入口、单一部署目录，内部使用 `data/` 子目录存运行时文件**的社区房间列表接口：无数据库、无 Composer / 第三方库、无出站网络请求。PHP 7.4+（8.x 亦可）加 `openssl` 扩展即可运行。
 
-> `join_url` 对本服务而言是**完全不透明的字符串**：服务不会连接它、不会解析它、不会写日志，也只会在 `claim` 接口中原样返回一次。列表接口永远不返回 `join_url` 或 `secret`。
+> `join_url` 对本服务而言是**不转发、不记录的字符串**：服务不会连接它、不会解析 DNS、不会写日志，也只会在 `claim` 接口中原样返回一次。列表接口永远不返回 `join_url` 或 `secret`。支持 IPv4、IPv6 字面量（如 `[2001:db8::1]:17891/#token=...`）和域名；服务端只做字符合法性校验，不会改写地址。
 
 ## data/ 数据说明
 
@@ -16,13 +16,13 @@
 | `.ugc_lock_<hash>.lock` | 空锁文件，仅用于 `flock` 串行化写入 |
 | `.tmp_<random>` | 原子写入临时文件，写完 `chmod 0600` 后 `rename` 覆盖目标 |
 
-写入流程：`flock(LOCK_EX)` → 写 `data/.tmp_*` → `chmod 0600` → `rename`。所有数据文件权限为 `0600`。每个请求（含 `/health`）都会按文件 `mtime` 与 `ttl`（默认 90 秒）惰性清理过期房间、清理超过限流窗口的 `.ugc_rl_*` 计数文件，并清理 `.ugc_report_*` 中超过 24 小时的举报。
+写入流程：`flock(LOCK_EX)` → 写 `data/.tmp_*` → `chmod 0600` → `rename`。所有数据文件权限为 `0600`。每个请求（含 `/health`）都会按文件 `mtime` 与 `ttl`（默认 90 秒）惰性清理过期房间、清理超过限流窗口的 `.ugc_rl_*` 计数文件、清理 `.ugc_report_*` 中超过 24 小时的举报，并删除 10 分钟前残留的 `data/.tmp_*`。没有访客时可另用 `cleanup.php` + cron 保证定期清理。
 
 **`data/` 目录必须预先存在且对 PHP-FPM 运行用户可写。服务不会自动创建目录，也不会自动迁移旧版文件。** 若目录缺失或不可写，接口返回 HTTP 500 与中文提示，要求运维创建目录并授予 PHP-FPM 写权限。
 
 从旧版（运行时文件直接放在 `index.php` 同级）升级时，**在启用新版前**手动把旧的 `.ugc_*`、`.tmp_*` 文件移动到 `data/`（例如 `mv .ugc_* .tmp_* data/`；若存在同名冲突请先确认），否则旧房间与限流状态不会生效。新版不会尝试读取或搬运根目录里的旧文件。
 
-`.gitignore` 已忽略 `config.php` 与整个 `/data/`；`.htaccess` 与 `nginx.conf.example` 提供拒绝 Web 直接访问 `data/`、点文件和配置文件的规则。
+`cleanup.php` 是 CLI 清理入口，Web 访问直接 403。`config.php`、`cleanup.php` 都不应被 Web 读取；`.gitignore` 已忽略 `config.php` 与整个 `/data/`；`.htaccess` 与 `nginx.conf.example` 提供拒绝 Web 直接访问 `data/`、点文件和配置文件的规则。
 
 ## 部署
 
@@ -53,13 +53,18 @@
    ```
 
 5. 配置 HTTPS。生产环境 `allow_http=false`；若位于可信反向代理后且代理正确设置 `X-Forwarded-Proto`，再设 `trusted_proxy=true`（注意：**只**信任 X-Forwarded-Proto，不信任 X-Forwarded-For）。
+6. 配置定时清理（可选但推荐）。HTTP 请求已会触发惰性清理；cron 保证无访客时也清理过期数据：
+
+   ```cron
+   */5 * * * * php -d display_errors=0 /www/wwwroot/uglife.cn/community/cleanup.php >/dev/null 2>&1
+   ```
 
 若 `config.php` 缺失或 `app_key` 是占位符，接口返回 HTTP 500 与中文提示，并在错误信息中指向本 README；若 `data/` 缺失或不可写，同样返回明确的中文 500 错误。
 
 ### Web 服务器拒绝规则
 
-- Apache：`.htaccess` 中已有 `RewriteRule ^data(/|$) - [F,L,NC]`，拒绝 `data/` 及其中全部内容；同时 `<FilesMatch "^\.(ugc_|tmp_|ht)">` 拒绝所有点文件，`<Files "config.php">` 拒绝配置。
-- Nginx：只需把 `nginx.conf.example` 的 4 条 `location` 放进已有的 443 server 块：拒绝 `data/`、`config.php`，其余交给 `try_files`；PHP 执行由站点已有规则负责。若 PHP 目录直接作为站点根，去掉 `/community` 前缀即可。
+- Apache：`.htaccess` 中已有 `RewriteRule ^data(/|$) - [F,L,NC]`，拒绝 `data/` 及其中全部内容；同时 `<FilesMatch "^\.(ugc_|tmp_|ht)">` 拒绝所有点文件，`<FilesMatch "^(config\.php|config\.php\.example|cleanup\.php)$">` 拒绝配置与清理入口。
+- Nginx：只需把 `nginx.conf.example` 的 4 条 `location` 放进已有的 443 server 块：拒绝 `data/`、`config.php`、`cleanup.php`，其余交给 `try_files`；PHP 执行由站点已有规则负责。若 PHP 目录直接作为站点根，去掉 `/community` 前缀即可。
 
 ### 配置项
 
@@ -235,7 +240,7 @@ sig := base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 ## 安全说明
 
 - **加密存储**：房间与举报记录全部用 `AES-256-GCM`（随机 12 字节 IV、16 字节 tag）加密后落盘；磁盘上没有明文 `join_url`、`secret`、举报理由或 IP。
-- **不透明 URL**：没有任何 `curl` / `file_get_contents(url)` / DNS 解析逻辑；永远不会访问 `join_url`，也不会记录请求体。
+- **不访问 URL**：没有任何 `curl` / `file_get_contents(url)` / DNS 解析逻辑；永远不会访问 `join_url`，也不会记录请求体。IPv6、IPv4 和域名邀请地址都按原样存储与返回，服务端不会解析或修改。
 - **哈希 IP**：限流与举报文件只含以 `app_key` 为盐的哈希 IP 与计数/时间戳；即使数据文件泄露也无法还原客户端 IP。
 - **原子写 + 锁**：`flock` + `data/.tmp_*` + `rename`，文件权限 `0600`；房间数上限与清理在全局锁内完成。
 - **严格输入**：仅接受 `application/json`；请求体 ≤ 8 KiB；`id` 必须匹配 `[A-Za-z0-9_-]{16,64}`（实际发布时带 `room_` 前缀）；`name`/`join_url`/`reason` 拒绝控制字符，`join_url` 拒绝全部空白字符。

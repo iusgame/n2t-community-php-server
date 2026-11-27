@@ -9,7 +9,7 @@ location = /community/data {
     deny all;
     return 403;
 }
-location = /community/config.php {
+location ~ ^/community/(config\.php|cleanup\.php)$ {
     deny all;
     return 403;
 }

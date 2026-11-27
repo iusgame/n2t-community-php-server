@@ -12,7 +12,7 @@ DirectoryIndex index.php
     </IfModule>
 </FilesMatch>
 
-<Files "config.php">
+<FilesMatch "^(config\.php|config\.php\.example|cleanup\.php)$">
     <IfModule mod_authz_core.c>
         Require all denied
     </IfModule>
@@ -20,17 +20,7 @@ DirectoryIndex index.php
         Order allow,deny
         Deny from all
     </IfModule>
-</Files>
-
-<Files "config.php.example">
-    <IfModule mod_authz_core.c>
-        Require all denied
-    </IfModule>
-    <IfModule !mod_authz_core.c>
-        Order allow,deny
-        Deny from all
-    </IfModule>
-</Files>
+</FilesMatch>
 
 # 友好 URL：/rooms 等转发到 index.php；同时禁止 Web 直接访问 data/ 及其中的任何文件。
 <IfModule mod_rewrite.c>
