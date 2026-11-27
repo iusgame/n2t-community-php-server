@@ -1,0 +1,39 @@
+<?php
+declare(strict_types=1);
+
+// 复制本文件为 config.php 后修改。config.php 已被 .gitignore 忽略，切勿提交密钥。
+// 必须先在本文件同级创建 data/ 目录，并授予 PHP-FPM 运行用户写权限；
+// 服务不会自动创建该目录，也不会迁移旧版位于根目录的 .ugc_* / .tmp_* 文件。
+// 生成 app_key：
+//   php -r 'echo bin2hex(random_bytes(32));'
+// 把输出的 64 位十六进制字符串填入下方 app_key（占位符不会被接受）。
+
+return [
+    // 32 字节密钥的十六进制表示（64 个 [0-9a-f] 字符）。必填。
+    'app_key' => 'REPLACE_WITH_64_HEX_CHARS_FROM_php_-r_random_bytes',
+
+    // 房间存活时间（秒）。房间文件超过该时间未续期，会在任意请求时被清理。
+    'ttl' => 90,
+
+    // 同时存在的房间数量上限。
+    'max_rooms' => 2000,
+
+    // 单个请求体最大字节数（HTTP JSON body）。
+    'max_body_bytes' => 8192,
+
+    // 仅本地测试时设为 true。生产环境必须保持 false（强制 HTTPS）。
+    'allow_http' => false,
+
+    // 仅当服务位于可信反向代理之后，且代理会正确覆盖 X-Forwarded-Proto 时设为 true。
+    'trusted_proxy' => false,
+
+    // 按 IP（哈希后）+ 动作限流：limit = 窗口内最大次数，window = 窗口秒数。
+    'limits' => [
+        'publish'   => ['limit' => 10,  'window' => 60],
+        'heartbeat' => ['limit' => 120, 'window' => 60],
+        'delete'    => ['limit' => 30,  'window' => 60],
+        'list'      => ['limit' => 60,  'window' => 60],
+        'claim'     => ['limit' => 20,  'window' => 60],
+        'report'    => ['limit' => 20,  'window' => 60],
+    ],
+];

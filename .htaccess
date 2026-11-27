@@ -1,0 +1,42 @@
+# 单一部署目录 + data 子目录：禁止列出目录，禁止直接访问配置与所有运行时数据文件。
+Options -Indexes
+DirectoryIndex index.php
+
+<FilesMatch "^\.(ugc_|tmp_|ht)">
+    <IfModule mod_authz_core.c>
+        Require all denied
+    </IfModule>
+    <IfModule !mod_authz_core.c>
+        Order allow,deny
+        Deny from all
+    </IfModule>
+</FilesMatch>
+
+<Files "config.php">
+    <IfModule mod_authz_core.c>
+        Require all denied
+    </IfModule>
+    <IfModule !mod_authz_core.c>
+        Order allow,deny
+        Deny from all
+    </IfModule>
+</Files>
+
+<Files "config.php.example">
+    <IfModule mod_authz_core.c>
+        Require all denied
+    </IfModule>
+    <IfModule !mod_authz_core.c>
+        Order allow,deny
+        Deny from all
+    </IfModule>
+</Files>
+
+# 友好 URL：/rooms 等转发到 index.php；同时禁止 Web 直接访问 data/ 及其中的任何文件。
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+    # data/ 目录本身和里面所有内容（房间/举报/限流/锁/临时文件）一律 403。
+    RewriteRule ^data(/|$) - [F,L,NC]
+    RewriteCond %{REQUEST_FILENAME} !-f
+    RewriteRule ^ index.php [QSA,L]
+</IfModule>

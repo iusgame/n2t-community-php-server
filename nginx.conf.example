@@ -1,0 +1,20 @@
+# Nginx 最小片段：只放进已有的 443 server 块即可，不要新建 server，不要加裸路径 301。
+# 本例：站点根 /www/wwwroot/uglife.cn，PHP 目录 /www/wwwroot/uglife.cn/community。
+# PHP 执行交给站点已有的 PHP location（宝塔的 include enable-php-74.conf）。
+location ^~ /community/data/ {
+    deny all;
+    return 403;
+}
+location = /community/data {
+    deny all;
+    return 403;
+}
+location = /community/config.php {
+    deny all;
+    return 403;
+}
+location /community/ {
+    client_max_body_size 16k;
+    try_files $uri $uri/ /community/index.php?$query_string;
+}
+# 若 PHP 目录直接作为站点根，把上述 /community 前缀删掉即可。
