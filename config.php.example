@@ -27,7 +27,7 @@ return [
     // 仅当服务位于可信反向代理之后，且代理会正确覆盖 X-Forwarded-Proto 时设为 true。
     'trusted_proxy' => false,
 
-    // 按 IP（哈希后）+ 动作限流：limit = 窗口内最大次数，window = 窗口秒数。
+    // 按动作分别限流（状态文件一个哈希 IP 一个）：limit = 窗口内最大次数，window = 窗口秒数。
     'limits' => [
         'publish'   => ['limit' => 10,  'window' => 60],
         'heartbeat' => ['limit' => 120, 'window' => 60],

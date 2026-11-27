@@ -12,11 +12,13 @@
 | --- | --- |
 | `.ugc_<id>.json` | 一个房间一条记录；外层只有 IV/密文/标签，房间内容用 `AES-256-GCM` + `app_key` 加密，含 `hidden` / `hidden_at` 字段 |
 | `.ugc_report_<id>.json` | 每个房间一份举报记录；同样 `AES-256-GCM` 加密，内部只有 `sha256(app_key || IP || "report")` 哈希 => 时间戳，**不存明文 IP、不存举报理由** |
-| `.ugc_rl_<hash>.json` | 每「IP 哈希 + 动作」一个限流计数器；只存以 `app_key` 为盐的 SHA-256 哈希 IP、窗口起点和计数，**不存明文 IP** |
-| `.ugc_lock_<hash>.lock` | 空锁文件，仅用于 `flock` 串行化写入 |
+| `.ugc_rl_<hash>.json` | **每个 IP 一个**限流文件，内部按动作分别保存窗口起点和计数；只存以 `app_key` 为盐的 SHA-256 哈希 IP，**不存明文 IP** |
+| `.ugc_lock_global.lock` | **唯一**空锁文件，仅用于 `flock` 串行化写入；不会按房间或 IP 增长 |
 | `.tmp_<random>` | 原子写入临时文件，写完 `chmod 0600` 后 `rename` 覆盖目标 |
 
-写入流程：`flock(LOCK_EX)` → 写 `data/.tmp_*` → `chmod 0600` → `rename`。所有数据文件权限为 `0600`。每个请求（含 `/health`）都会按文件 `mtime` 与 `ttl`（默认 90 秒）惰性清理过期房间、清理超过限流窗口的 `.ugc_rl_*` 计数文件、清理 `.ugc_report_*` 中超过 24 小时的举报，并删除 10 分钟前残留的 `data/.tmp_*`。没有访客时可另用 `cleanup.php` + cron 保证定期清理。
+写入流程：`flock(LOCK_EX)` → 写 `data/.tmp_*` → `chmod 0600` → `rename`。所有数据文件权限为 `0600`。每个请求（含 `/health`）都会按文件 `mtime` 与 `ttl`（默认 90 秒）惰性清理过期房间、清理超过限流窗口的 `.ugc_rl_*` 计数文件、清理 `.ugc_report_*` 中超过 24 小时的举报，并删除 10 分钟前残留的 `data/.tmp_*` 以及旧版本遗留的 `.ugc_lock_<hash>.lock`。没有访客时可另用 `cleanup.php` + cron 保证定期清理。
+
+文件数量不会随房间数线性增长：每个在线房间一个 `.ugc_<id>.json`；限流文件是**一个 IP 一个**，过期后自动删除；锁文件始终只有一个。旧版按「IP + 动作」拆开的限流文件会在最多约 180 秒内自动清理，不需要手动迁移。
 
 **`data/` 目录必须预先存在且对 PHP-FPM 运行用户可写。服务不会自动创建目录，也不会自动迁移旧版文件。** 若目录缺失或不可写，接口返回 HTTP 500 与中文提示，要求运维创建目录并授予 PHP-FPM 写权限。
 

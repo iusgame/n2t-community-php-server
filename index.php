@@ -195,8 +195,9 @@ function detectHttps(array $cfg): bool
 
 function withLock(string $key, callable $fn)
 {
-    global $APP_KEY;
-    $lockPath = dataDir() . '/.ugc_lock_' . hash('sha256', $APP_KEY . "\x00" . $key) . '.lock';
+    // 全局单锁：避免每个 IP/动作、每个房间都留下一个锁文件。
+    // $key 保留是为了让调用点语义清晰，不再参与文件名。
+    $lockPath = dataDir() . '/.ugc_lock_global.lock';
     $fh = @fopen($lockPath, 'c+b');
     if ($fh === false) {
         throw new ApiError(500, '无法创建状态锁文件');
@@ -483,10 +484,12 @@ function pruneExpiredRooms(): void
             }
         }
 
-        // 清理上次异常退出残留的临时文件；锁文件可能被并发请求持有，不在这里删除。
+        // 清理上次异常退出残留的临时文件，以及旧版本留下的按 IP/动作命名的锁文件。
+        // 当前版本只使用唯一的 .ugc_lock_global.lock，不会删除它。
         if (is_array($entries)) {
             foreach ($entries as $entry) {
-                if (preg_match('/^\.tmp_[A-Za-z0-9]+$/D', $entry) !== 1) {
+                if (preg_match('/^\.tmp_[A-Za-z0-9]+$/D', $entry) !== 1
+                    && preg_match('/^\.ugc_lock_[0-9a-f]{64}\.lock$/D', $entry) !== 1) {
                     continue;
                 }
                 $path = dataDir() . '/' . $entry;
@@ -564,22 +567,28 @@ function enforceRateLimit(string $action): void
         $ip = 'invalid';
     }
     // 只写哈希，绝不写入明文 IP。app_key 作为盐。
-    $hash = hash('sha256', $APP_KEY . "\x00" . $ip . "\x00" . $action);
+    // 一个 IP 只对应一个文件，文件内按动作分别计数，避免每个动作都产生一个文件。
+    $hash = hash('sha256', $APP_KEY . "\x00" . $ip);
     $path = dataDir() . '/.ugc_rl_' . $hash . '.json';
     $now = time();
 
-    $allowed = withLock('rl_' . $hash, static function () use ($path, $limit, $window, $now): bool {
+    $allowed = withLock('rl_' . $hash, static function () use ($path, $action, $limit, $window, $now): bool {
         $state = readJsonFile($path);
-        if (!is_array($state) || !is_int($state['start'] ?? null) || !is_int($state['count'] ?? null)) {
-            $state = ['start' => $now, 'count' => 0];
+        if (!is_array($state) || ($state['v'] ?? null) !== 1 || !is_array($state['actions'] ?? null)) {
+            $state = ['v' => 1, 'actions' => []];
         }
-        if ($now < $state['start'] || $now - $state['start'] >= $window) {
-            $state = ['start' => $now, 'count' => 0];
+        $current = $state['actions'][$action] ?? null;
+        if (!is_array($current) || !is_int($current['start'] ?? null) || !is_int($current['count'] ?? null)) {
+            $current = ['start' => $now, 'count' => 0];
         }
-        if ($state['count'] >= $limit) {
+        if ($now < $current['start'] || $now - $current['start'] >= $window) {
+            $current = ['start' => $now, 'count' => 0];
+        }
+        if ($current['count'] >= $limit) {
             return false;
         }
-        $state['count']++;
+        $current['count']++;
+        $state['actions'][$action] = $current;
         atomicWrite($path, (string)json_encode($state));
         return true;
     });
